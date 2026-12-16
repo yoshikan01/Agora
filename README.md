@@ -7,6 +7,7 @@ Pizarra colaborativa en tiempo real en un solo archivo HTML, con Firebase (ruta 
 - Facilitador: presentación, bloqueo, votación oculta, notas anónimas, equipos (también aislados), temporizador, agenda de la sesión y encuestas
 - Lluvia de ideas en silencio, reacciones y comentarios
 - Imágenes, libros del catálogo Koha y archivos PDF, Word, Excel y PowerPoint con visor
+- Ejemplo «Tour de Ágora» (botón «Ver un ejemplo») y navegación por marcos como presentación
 - Plantillas (incluidas y propias), versiones, reporte PDF y exportación a PNG/PDF
 
 ## Archivos

@@ -403,7 +403,7 @@ textarea.zin{resize:vertical;min-height:110px}
       </div>
       <p id="zLobbyErr" class="zerr"></p>
       <div id="zRooms" hidden><span class="zlbl">Tus pizarras en este equipo</span><div class="zlist" id="zRoomList"></div></div>
-      <div class="zpfoot"><button id="zLocal" class="zlink">Practicar sin conexión</button><span class="zmut" id="zFbState"></span></div>
+      <div class="zpfoot"><span class="zrow" style="gap:16px"><button id="zDemo" class="zlink">Ver un ejemplo</button><button id="zLocal" class="zlink">Practicar sin conexión</button></span><span class="zmut" id="zFbState"></span></div>
     </div>
   </section>
 
@@ -441,6 +441,7 @@ textarea.zin{resize:vertical;min-height:110px}
     <button class="zb" id="zPollMin" hidden>📊 Encuesta</button>
 
     <div class="zpill" id="zZoom">
+      <button class="zib" data-z="prev" data-tip="Marco anterior" data-k="RePág" hidden><svg viewBox="0 0 24 24"><path d="M15 6l-6 6 6 6"/></svg></button><span id="zFrameLbl" class="zv-zl" style="color:var(--mut);min-width:40px" hidden></span><button class="zib" data-z="next" data-tip="Marco siguiente" data-k="AvPág" hidden><svg viewBox="0 0 24 24"><path d="M9 6l6 6-6 6"/></svg></button>
       <button class="zib" data-z="out" data-tip="Alejar" data-k="−"><svg viewBox="0 0 24 24"><path d="M5 12h14"/></svg></button>
       <button id="zZoomLbl" data-z="reset" data-tip="Tamaño real">100%</button>
       <button class="zib" data-z="in" data-tip="Acercar" data-k="+"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button>
@@ -551,7 +552,7 @@ let view={x:0,y:0,k:1};
 let tool='select', sel=new Set(), editing=null, editBefore=null;
 let noteColor=NOTE_COLORS[0], inkColor=INK_COLORS[0], strokeW=3, arrowStyle={cv:false,hd:'end',ds:false};
 let maxZ=0, els={}, pending={}, flushT=null, connected=true, dirty=false, lastSave=Date.now();
-let commentsOpen=null,migrated=false,openedFromList=null;
+let demoMode=false,commentsOpen=null,migrated=false,openedFromList=null;
 const undoSt=[], redoSt=[];
 let spaceDown=false, act=null, lastDown={t:0,x:0,y:0,id:null};
 const ptrs=new Map();
@@ -632,7 +633,7 @@ function blockFollow(){if(!following())return false;if(Date.now()-followT>2000){
 /* ================= Capa de datos ================= */
 let refs=[];
 function fail(e){toast(explain(e))}
-function saveLocalNow(){if(!store.set('pz_local',JSON.stringify({meta:S.meta,items:S.items,img:S.img})))toast('El almacenamiento del navegador está lleno; quita algunas imágenes.')}
+function saveLocalNow(){if(demoMode)return;if(!store.set('pz_local',JSON.stringify({meta:S.meta,items:S.items,img:S.img})))toast('El almacenamiento del navegador está lleno; quita algunas imágenes.')}
 function saveLocalSoon(){clearTimeout(saveLocalSoon.t);saveLocalSoon.t=setTimeout(saveLocalNow,300)}
 function mergePatch(obj,p){
   const o=clone(obj)||{};
@@ -854,7 +855,7 @@ function applyView(){
   const g=24*view.k;
   stage.style.backgroundSize=`${g}px ${g}px`;stage.style.backgroundPosition=`${view.x}px ${view.y}px`;
   $('zZoomLbl').textContent=Math.round(view.k*100)+'%';
-  renderCursors();positionCtx();
+  renderCursors();positionCtx();clearTimeout(applyView.ft);applyView.ft=setTimeout(frameLbl,150);
   if(presenting())sendPview();
 }
 let pvT=null;
@@ -876,10 +877,36 @@ function fitBox(b){
   const pad=100,k=Math.min(1.5,Math.max(0.1,Math.min((r.width-pad*2)/Math.max(b.w,1),(r.height-pad*2)/Math.max(b.h,1))));
   view.k=k;view.x=r.width/2-(b.x+b.w/2)*k;view.y=r.height/2-(b.y+b.h/2)*k;applyView();
 }
+function frameOrder(){
+  const fs=visIds().map(k=>[k,S.items[k]]).filter(([,i])=>i.t==='frame');
+  const num=i=>{const m=String(i.tx||'').match(/^\s*(\d+)/);return m?+m[1]:null};
+  const top=fs.filter(([k,f])=>!fs.some(([k2,g])=>k2!==k&&g.w*g.h>f.w*f.h&&f.x>=g.x&&f.y>=g.y&&f.x+f.w<=g.x+g.w&&f.y+f.h<=g.y+g.h));
+  top.sort((a,b)=>{const na=num(a[1]),nb=num(b[1]);if(na!=null&&nb!=null&&na!==nb)return na-nb;if(na!=null&&nb==null)return-1;if(nb!=null&&na==null)return 1;return(a[1].y-b[1].y)||(a[1].x-b[1].x)});
+  return top.map(x=>x[0]);
+}
+function curFrame(o){const c=viewCenter();let best=-1,bd=Infinity;o.forEach((k,i)=>{const f=S.items[k];const dd=Math.hypot(f.x+f.w/2-c.x,f.y+f.h/2-c.y);if(dd<bd){bd=dd;best=i}});
+  const f=S.items[o[best]];const inside=f&&c.x>f.x&&c.x<f.x+f.w&&c.y>f.y&&c.y<f.y+f.h&&view.k>0.35;return{i:best,inside}}
+function goFrame(d,abs){
+  if(blockFollow())return;
+  const o=frameOrder();if(!o.length)return toast('Esta pizarra no tiene marcos');
+  let i;
+  if(abs!=null)i=abs;else{const c=curFrame(o);i=c.inside?c.i+d:(d>0?Math.max(0,c.i):Math.max(0,c.i))}
+  i=Math.max(0,Math.min(o.length-1,i));
+  const b=bboxOf(S.items[o[i]]),r=stageRect(),pad=40;
+  const k=Math.min(2,Math.max(0.1,Math.min((r.width-pad*2-(r.width>700?60:0))/b.w,(r.height-pad*2-60)/b.h)));
+  view.k=k;view.x=r.width/2-(b.x+b.w/2)*k+(r.width>700?20:0);view.y=r.height/2-(b.y+b.h/2)*k+10;applyView();
+  frameLbl();
+}
+function frameLbl(){
+  const o=boardOpen?frameOrder():[],has=o.length>1;
+  document.querySelectorAll('#zZoom [data-z=prev],#zZoom [data-z=next]').forEach(b=>b.hidden=!has);
+  const l=$('zFrameLbl');l.hidden=!has;if(!has)return;
+  const c=curFrame(o);l.textContent=c.inside?`${c.i+1}/${o.length}`:`–/${o.length}`;
+}
 function fitView(){if(following()){if(S.pview)fitPview(S.pview);return}fitBox(boardBox(visIds()))}
 
 let uiQueued=false;
-function scheduleUi(){if(uiQueued)return;uiQueued=true;requestAnimationFrame(()=>{uiQueued=false;$('zHint').hidden=Object.keys(S.items).length>0;renderStatus();renderCtx();followShow()})}
+function scheduleUi(){if(uiQueued)return;uiQueued=true;requestAnimationFrame(()=>{uiQueued=false;$('zHint').hidden=Object.keys(S.items).length>0;renderStatus();renderCtx();followShow();frameLbl()})}
 $('zStatus').addEventListener('click',e=>{if(e.target.closest('[data-govote]')){setTool('vote');return}if(e.target.closest('[data-reveal]')&&isHost){setMeta({silent:null});toast('Notas reveladas')}});
 function renderStatus(){
   const b=$('zStatus');if(!boardOpen){b.hidden=true;return}
@@ -890,6 +917,7 @@ function renderStatus(){
     const n=Object.values(S.items).filter(i=>i.t==='note'&&i.pv===S.meta.silent).length;
     L.push(isHost?`🤫 Lluvia de ideas en silencio · ${n} nota${n===1?'':'s'} privada${n===1?'':'s'}<button class="zb pri sm" data-reveal>Revelar notas</button>`:'🤫 Lluvia de ideas en silencio: solo tú ves tus notas hasta que el facilitador las revele');
   }
+  if(demoMode)L.push('Ejemplo: puedes probar todo, pero los cambios no se guardan. Avanza con ‹ › o AvPág.');
   if(isoOn())L.push(`👥 Equipo ${myTeam()}: solo ves el marco de tu equipo y las áreas comunes`);
   if(S.meta.focus==='vote'&&!isHost&&tool!=='vote')L.push('El facilitador abrió la votación<button class="zb pri sm" data-govote>Votar</button>');
   if(S.meta.locked)L.push(isHost?'🔒 Pizarra bloqueada para los participantes':'🔒 Solo el facilitador puede editar · puedes votar, reaccionar y comentar');
@@ -1374,6 +1402,7 @@ stage.addEventListener('drop',e=>{
 
 $('zZoom').addEventListener('click',e=>{
   const b=e.target.closest('[data-z]');if(!b)return;const z=b.dataset.z;
+  if(z==='prev'||z==='next'){goFrame(z==='next'?1:-1);return}
   if(z!=='fit'&&blockFollow())return;
   if(z==='in')zoomCenter(1.2);else if(z==='out')zoomCenter(1/1.2);else if(z==='fit')fitView();
   else if(z==='reset'){const r=stageRect();zoomAt(r.width/2,r.height/2,1/view.k)}
@@ -1397,6 +1426,7 @@ document.addEventListener('keydown',e=>{
   if(k==='escape'){cancelAct();setSel([]);setTool('select');return}
   if(k===' '){if(!spaceDown){spaceDown=true;stage.classList.add('pan')}e.preventDefault();return}
   if(k==='enter'&&sel.size===1){e.preventDefault();startEdit([...sel][0]);return}
+  if(e.key.startsWith('Arrow')&&!sel.size&&frameOrder().length>1){e.preventDefault();goFrame(k==='arrowright'||k==='arrowdown'?1:-1);return}
   if(e.key.startsWith('Arrow')&&sel.size){
     e.preventDefault();if(!guardBoard())return;const s=e.shiftKey?10:1;const dx=k==='arrowleft'?-s:k==='arrowright'?s:0,dy=k==='arrowup'?-s:k==='arrowdown'?s:0;
     commit([...sel].filter(canMod).map(id=>{const it=S.items[id];return{id,after:it.t==='arrow'?{...it,x1:it.x1+dx,y1:it.y1+dy,x2:it.x2+dx,y2:it.y2+dy}:{...it,x:it.x+dx,y:it.y+dy}}}));return;
@@ -1404,6 +1434,9 @@ document.addEventListener('keydown',e=>{
   if(e.key==='+'||e.key==='='){zoomCenter(1.2);return}
   if(e.key==='-'||e.key==='_'){zoomCenter(1/1.2);return}
   if(e.key==='!'||(e.shiftKey&&e.code==='Digit1')){fitView();return}
+  if(k==='pagedown'){e.preventDefault();goFrame(1);return}
+  if(k==='pageup'){e.preventDefault();goFrame(-1);return}
+  if(k==='home'&&frameOrder().length){e.preventDefault();goFrame(0,0);return}
   if(k==='i'){openImage();return}
   if(k==='u'){pickFiles();return}
   if(k==='b'){openBook();return}
@@ -1515,6 +1548,7 @@ function beep(){
 /* ================= Plantillas ================= */
 const TPL=[
   ['blank','Lienzo en blanco','Empieza desde cero'],
+  ['tour','Tour de Ágora','Presentación de todo lo que hace, marco por marco'],
   ['brain','Lluvia de ideas','Un reto al centro y notas alrededor'],
   ['mind','Mapa mental','Tema central con ramas'],
   ['concept','Mapa conceptual','Conceptos unidos por frases de enlace'],
@@ -1610,6 +1644,84 @@ function buildTemplate(key,cx,cy){
       text(-560,-480,540,'Urgente',22);text(20,-480,540,'No urgente',22);
       break;
     }
+    case'tour':{
+      const W=1000,H=620,G=140,ord=[];
+      const O=i=>[-1640+(i%3)*(W+G),-1150+Math.floor(i/3)*(H+G+30)];
+      const fr=(i,t,c)=>{const[x,y]=O(i);ord.push(frame(x,y,W,H,t,c||'#FFFFFF',26));return[x,y]};
+      const para=(x,y,w,tx,fs,c)=>{const lines=tx.split('\n').reduce((n,l)=>n+Math.max(1,Math.ceil(l.length*fs*0.52/w)),0);return add({t:'text',x,y,w,h:R(lines*fs*1.3+8),c:c||'#1C2B3A',tx,fs})};
+      const nt=(x,y,tx,c,ex)=>add(Object.assign({t:'note',x:R(x-90),y:R(y-90),w:180,h:180,c:c||'#FFF59D',tx,fs:18},ex||{}));
+      const sh=(t,x,y,w,h,tx,c,fs)=>add({t,x:R(x-w/2),y:R(y-h/2),w,h,c,tx,fs:fs||18});
+      const ar=(f,to,ex)=>{const a=out.find(o=>o.id===f),b=out.find(o=>o.id===to);const[ax,ay]=center(a),[bx,by]=center(b);return add(Object.assign({t:'arrow',f,to,x1:R(ax),y1:R(ay),x2:R(bx),y2:R(by),c:'#1C2B3A',sw:3,tx:''},ex||{}))};
+      const V=n=>{const v={};for(let i=0;i<n;i++)v['demo'+i]=true;return v};
+      let x,y,a,b,c,d;
+      // 1
+      [x,y]=fr(0,'1 · Bienvenida','#FFFFFF');
+      para(x+50,y+40,900,'Ágora',76);
+      para(x+50,y+150,600,'La pizarra colaborativa de la Biblioteca UL: notas, mapas, votos y encuestas en tiempo real, desde la computadora o el celular.',22);
+      a=nt(x+190,y+400,'1. Crea una sala','#EEFF8A');b=nt(x+500,y+400,'2. Comparte el código o el QR','#FFF59D');c=nt(x+810,y+400,'3. Trabajen juntos en vivo','#B3E5FC');ar(a,b);ar(b,c);
+      para(x+50,y+540,900,'Para avanzar usa los botones ‹ › de abajo a la derecha, o las teclas AvPág / RePág.',16,'#5E6B78');
+      // 2
+      [x,y]=fr(1,'2 · Lo básico','#FFFFFF');
+      para(x+50,y+36,900,'Doble clic crea una nota. En la barra izquierda tienes texto, formas, marcos, flechas y dibujo a mano.',20);
+      a=nt(x+160,y+270,'Nota adhesiva','#FFF59D');b=nt(x+390,y+270,'Cada nota con su color','#F8BBD0');
+      c=sh('rect',x+640,y+260,200,110,'Rectángulo','#1E88E5');d=sh('ellipse',x+870,y+260,170,110,'Elipse','#43A047');
+      ar(b,c);para(x+540,y+335,420,'Las flechas siguen a los elementos cuando los mueves.',15,'#5E6B78');
+      add({t:'pen',x:x+70,y:y+430,w:380,h:60,p:'0 30 30 5 60 30 90 55 120 30 150 5 180 30 210 55 240 30 270 5 300 30 330 55 360 30 380 20',c:'#E53935',sw:5});
+      para(x+70,y+505,380,'Dibujo a mano',16,'#5E6B78');
+      para(x+540,y+430,420,'Texto libre, del tamaño que quieras',30,'#8E24AA');
+      // 3
+      [x,y]=fr(2,'3 · Organizar ideas','#FFFFFF');
+      para(x+50,y+36,900,'Conecta conceptos en mapas mentales y agrupa notas con marcos. El asistente ✨ agrupa notas por tema y resume la pizarra.',20);
+      a=sh('ellipse',x+500,y+370,250,110,'Tema central','#1C2B3A',22);
+      [[200,230,'Idea A','#E53935'],[800,230,'Idea B','#1E88E5'],[200,520,'Idea C','#43A047'],[800,520,'Idea D','#FB8C00']].forEach(([px,py,t,col])=>{const r=sh('rect',x+px,y+py,200,80,t,col);ar(a,r,{c:col,cv:true,hd:'none'})});
+      // 4
+      [x,y]=fr(3,'4 · Votar, reaccionar y comentar','#FFFFFF');
+      para(x+50,y+36,900,'Con la herramienta Votar (K) cada persona reparte sus puntos. Selecciona un elemento para reaccionar o comentar.',20);
+      nt(x+200,y+320,'Abrir los sábados','#FFF59D',{v:V(5),rx:{up:V(3),idea:V(1)}});
+      nt(x+500,y+320,'Más computadoras','#C8E6C9',{v:V(2),rx:{heart:V(2)}});
+      nt(x+800,y+320,'Préstamo de laptops','#B3E5FC',{v:V(7),rx:{up:V(4),heart:V(2)},cm:{c1:{tx:'Sí, sobre todo en exámenes',n:'Ana',u:'demo1',t:Date.now()},c2:{tx:'Podría ser por 3 horas',n:'Luis',u:'demo2',t:Date.now()}}});
+      para(x+50,y+520,900,'El facilitador puede ocultar los votos hasta revelarlos y hacer las notas anónimas.',17,'#5E6B78');
+      // 5
+      [x,y]=fr(4,'5 · Lluvia de ideas en silencio','#FFFFFF');
+      para(x+50,y+36,900,'Cada quien escribe sin ver las notas de los demás. Al revelarlas, aparecen todas a la vez.',20);
+      a=sh('rect',x+180,y+290,240,110,'Iniciar ronda en silencio','#8E24AA');b=sh('rect',x+500,y+290,240,110,'Cada quien escribe en privado','#8E24AA');c=sh('rect',x+820,y+290,240,110,'Revelar notas','#8E24AA');ar(a,b);ar(b,c);
+      para(x+50,y+450,900,'Antes de revelarlas, las notas de los demás se ven rayadas, como «Nota privada».\nSirve para que nadie se contagie de las primeras ideas.',18,'#5E6B78');
+      // 6
+      [x,y]=fr(5,'6 · Encuestas rápidas','#FFFFFF');
+      para(x+50,y+36,900,'Una pregunta con opciones: todos responden desde su pantalla y los resultados se ven en vivo.',20);
+      para(x+60,y+130,880,'¿Qué servicio mejoramos primero?',26);
+      [['Horarios',45,9],['Préstamo de laptops',35,7],['Talleres',20,4]].forEach(([o,p,n],i)=>{const yy=y+220+i*80;para(x+60,yy+10,250,o,19);add({t:'rect',x:x+320,y:yy,w:Math.max(60,R(620*p/100)),h:52,c:'#9DB300',tx:p+'% · '+n,fs:17})});
+      para(x+60,y+500,880,'20 respuestas. El facilitador cierra la votación y pega los resultados en la pizarra con un clic.',17,'#5E6B78');
+      // 7
+      [x,y]=fr(6,'7 · Equipos','#FFFFFF');
+      para(x+50,y+36,900,'Reparte al grupo en equipos al azar o a mano. Con equipos aislados, cada equipo ve solo su marco.',20);
+      frame(x+60,y+190,420,380,'Equipo 1','#FFF59D',20);frame(x+520,y+190,420,380,'Equipo 2','#B3E5FC',20);
+      nt(x+270,y+380,'Idea del equipo 1','#FFFFFF');nt(x+730,y+380,'Idea del equipo 2','#FFFFFF');
+      // 8
+      [x,y]=fr(7,'8 · Agenda de la sesión','#FFFFFF');
+      para(x+50,y+36,900,'Define los pasos de la clase con su tiempo. Al iniciar cada paso, el temporizador y el modo se activan para todos.',20);
+      {const st=[['1 · Lluvia de ideas\n8 min'],['2 · Revelar\n6 min'],['3 · Votación\n3 min'],['4 · Conclusiones\n5 min']].map(([t],i)=>sh('rect',x+140+i*240,y+300,200,120,t,'#1C2B3A'));for(let i=0;i<3;i++)ar(st[i],st[i+1]);}
+      para(x+50,y+460,900,'Arriba aparece «Paso 2/4» y el botón Siguiente se ilumina cuando se acaba el tiempo.',17,'#5E6B78');
+      // 9
+      [x,y]=fr(8,'9 · Biblioteca y archivos','#FFFFFF');
+      para(x+50,y+36,900,'Agrega libros del catálogo con su portada, imágenes y archivos con visor.',20);
+      add({t:'book',x:x+70,y:y+130,w:210,h:290,tl:'Cien años de soledad',au:'Gabriel García Márquez',isbn:'9780307474728',fs:15});
+      sh('rect',x+640,y+175,600,90,'📚 Libros del catálogo de Koha, con portada y enlace','#1E88E5');
+      sh('rect',x+640,y+285,600,90,'📎 PDF, Word, Excel y PowerPoint: doble clic para verlos','#C43E1C');
+      sh('rect',x+640,y+395,600,90,'✏️ «Anotar en la pizarra»: páginas como imágenes para dibujar encima','#43A047');
+      para(x+50,y+510,900,'El facilitador puede mostrar un archivo a todos y pasar las páginas por ellos.',17,'#5E6B78');
+      // 10
+      [x,y]=fr(9,'10 · Herramientas del facilitador','#FFFFFF');
+      para(x+50,y+36,900,'Todo desde el Panel del facilitador:',20);
+      ['Presentar: todos siguen tu vista','Bloquear la pizarra','Votos ocultos','Notas anónimas','Temporizador para todos','Versiones y restaurar','Clave de facilitador','Proyectar código y QR'].forEach((t,i)=>nt(x+140+(i%4)*240,y+240+Math.floor(i/4)*220,t,PC[i%7]));
+      // 11
+      [x,y]=fr(10,'11 · Para cerrar la sesión','#FFFFFF');
+      para(x+50,y+36,900,'Exporta la pizarra, genera el reporte de la sesión y guarda tu pizarra como plantilla.',20);
+      a=sh('rect',x+190,y+250,260,110,'🖼 Imagen PNG y PDF','#1C2B3A');b=sh('rect',x+500,y+250,260,110,'📊 Reporte con votos y comentarios','#1C2B3A');c=sh('rect',x+810,y+250,260,110,'🧩 Guardar como plantilla','#1C2B3A');
+      para(x+50,y+390,900,'¡Listo para usar Ágora!',48);
+      para(x+50,y+480,900,'Crea tu primera sala en yoshikan01.github.io/Agora',22,'#5E6B78');
+      break;
+    }
     case'reading':{
       text(-700,-420,900,'Libro: ________________',30);
       add({t:'arrow',x1:-700,y1:-150,x2:700,y2:-150,c:'#1C2B3A',sw:4,tx:'avance de la lectura'});
@@ -1681,6 +1793,7 @@ function thumb(k){
     case'bmc':{const w=12.4;g=[L,B,Y,P,G].map((c,i)=>i===1||i===3?r(5+i*(w+1),5,w,16,c)+r(5+i*(w+1),22,w,17,c):r(5+i*(w+1),5,w,34,c)).join('')+r(5,41,34.5,14,O)+r(40.5,41,34.5,14,I);break}
     case'empathy':g=[L,B,G,Y].map((c,i)=>r(i%2?41:6,i<2?5:26,33,20,c+'aa',null,3)).join('')+r(6,48,33,8,P+'aa',null,2)+r(41,48,33,8,O+'aa',null,2)+e(40,25,8,5,N);break;
     case'why5':g=r(28,3,24,7,'none',RD)+[14,22,30,38].map(y=>l(40,y-4,40,y)+r(30,y,20,5,'none',BL)).join('')+l(40,43,40,47)+e(40,52,10,4.5,'none',GR);break;
+    case'tour':for(let i=0;i<11;i++)g+=r(5+(i%3)*24.5,5+Math.floor(i/3)*13,22,11,[W,Y,B,G,P,O][i%6]==W?'#FFFFFF':[W,Y,B,G,P,O][i%6]+'aa','#C9D1DA',2);break;
     case'reading':g=r(6,5,34,5,N+'55')+`<path d="M6 22H74" stroke="${N}" stroke-width="1.4"/>`+[10,22,34,46,58].map((x,i)=>r(x,i%2?25:12,9,8,C[i])).join('')+[L,Y,B].map((c,i)=>r(6+i*24,38,22,17,c+'aa',null,3)).join('');break;
   }
   return`<svg viewBox="0 0 80 60" aria-hidden="true">${g}</svg>`;
@@ -2101,6 +2214,7 @@ function openHelp(){
     <kbd>Ctrl+C / V / D</kbd><span>Copiar, pegar, duplicar · pegar texto crea una nota</span>
     <kbd>Supr</kbd><span>Eliminar selección</span>
     <kbd>Shift+1</kbd><span>Ver toda la pizarra</span>
+    <kbd>AvPág / RePág</kbd><span>Pasar al marco siguiente o anterior, como diapositivas (también ‹ › abajo a la derecha, o las flechas sin nada seleccionado)</span>
     <kbd>Anotar</kbd><span>En el visor de un archivo, «Anotar en la pizarra» convierte las páginas en imágenes para dibujar y pegar notas encima</span>
   </div>`);
 }
@@ -3016,11 +3130,16 @@ function openBoard(c,isLocal){
   resetBoard();
   code=c;local=isLocal;boardOpen=true;
   $('zLobby').hidden=true;$('zBoard').hidden=false;
-  $('zCodeChip').textContent=local?'SIN CONEXIÓN':c;
+  $('zCodeChip').textContent=local?(demoMode?'EJEMPLO':'SIN CONEXIÓN'):c;
   $('zShareBtn').hidden=local;
   const r=stageRect();view={x:r.width/2,y:r.height/2,k:1};applyView();
   setTool('select');
-  if(local){
+  if(local&&demoMode){
+    S.img={};onMeta({title:'Tour de Ágora (ejemplo)',host:uid,maxVotes:3});
+    maxZ=0;buildTemplate('tour',0,0).forEach(o=>{const{id,...r}=o;onItem(id,r)});
+    onHistMeta({});onCursors({});setConn(true);dirty=false;
+    setTimeout(()=>goFrame(0,0),60);
+  }else if(local){
     let d={};try{d=JSON.parse(store.get('pz_local')||'{}')}catch(e){}
     S.img=d.img||{};
     onMeta(d.meta||{title:'Pizarra de práctica',host:uid,maxVotes:3});
@@ -3053,6 +3172,7 @@ function openBoard(c,isLocal){
 }
 function setConn(v){connected=v;$('zConn').classList.toggle('off',!v);$('zConn').title=v?'Conectado':'Sin conexión: los cambios se enviarán al reconectar'}
 function leaveBoard(){
+  setTimeout(()=>{demoMode=false},0);
   $('zPoll').hidden=true;$('zPollMin').hidden=true;$('zAgenda').hidden=true;
   if(editing)endEdit();flush();
   if(!local&&base){
@@ -3180,7 +3300,8 @@ $('zJoinPin').addEventListener('input',e=>{e.target.value=e.target.value.toUpper
 $('zJoinPin').addEventListener('keydown',e=>{if(e.key==='Enter')join()});
 $('zName').addEventListener('keydown',e=>{if(e.key==='Enter'){if(!$('zTabJoin').hidden)join();else $('zNewTitle').focus()}});
 $('zNewTitle').addEventListener('keydown',e=>{if(e.key==='Enter')$('zCreate').click()});
-$('zLocal').onclick=()=>{lobbyErr();myName=$('zName').value.trim()||'Yo';store.set('pz_name',myName);openBoard('LOCAL',true)};
+$('zLocal').onclick=()=>{lobbyErr();demoMode=false;myName=$('zName').value.trim()||'Yo';store.set('pz_name',myName);openBoard('LOCAL',true)};
+$('zDemo').onclick=()=>{lobbyErr();demoMode=true;myName=$('zName').value.trim()||'Invitado';openBoard('LOCAL',true)};
 $('zFbState').textContent=db?'':fbErr;
 if(!db){$('zCreate').disabled=true;$('zJoin').disabled=true}
 
